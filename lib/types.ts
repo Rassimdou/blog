@@ -7,6 +7,10 @@ export interface ContentBlock {
   src?: string;
   alt?: string;
   steps?: { title: string; description: string }[];
+  /** Optional: render several images as one side-by-side figure. */
+  images?: { src: string; alt?: string }[];
+  /** Optional caption, used by multi-image figures. */
+  caption?: string;
 }
 
 export interface Post {

@@ -1,7 +1,6 @@
-"use client";
-
 import { CodeBlock } from "./code-block";
-import { AnimatedWrapper } from "./animated-wrapper";
+import { ZoomableImage } from "./zoomable-image";
+import { headingId } from "@/lib/utils";
 import type { ContentBlock } from "@/lib/types";
 import { AlertTriangle, CheckCircle, Flag, Info } from "lucide-react";
 import Link from "next/link";
@@ -93,77 +92,61 @@ function renderFormattedText(text: string): React.ReactNode {
 
 export function ContentRenderer({ content }: ContentRendererProps) {
   return (
-    <div className="max-w-none">
+    <div className="article-content">
       {content.map((block, index) => {
-        const delay = Math.min(index * 50, 500);
-        const generateId = (text?: string) => text?.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || '';
-
         switch (block.type) {
           case "heading": {
-            const id = generateId(block.text);
+            const id = headingId(block.text || "");
             if (block.level === 2) {
               return (
-                <AnimatedWrapper key={index} delay={delay}>
-                  <h2 id={id} className="display-type group mb-4 mt-14 flex items-center gap-3 text-2xl leading-tight text-foreground first:mt-0 sm:text-3xl scroll-mt-24">
-                    <span className="h-px w-10 bg-border transition-all duration-300 group-hover:w-14 group-hover:bg-primary" />
-                    {renderFormattedText(block.text || "")}
-                  </h2>
-                </AnimatedWrapper>
+                <h2 key={index} id={id} className="display-type mb-4 mt-12 text-2xl leading-tight text-foreground first:mt-0 sm:text-3xl">
+                  {renderFormattedText(block.text || "")}
+                </h2>
               );
             }
             if (block.level === 3) {
               return (
-                <AnimatedWrapper key={index} delay={delay}>
-                  <h3 id={id} className="display-type mb-3 mt-10 text-xl text-foreground scroll-mt-24">
-                    {renderFormattedText(block.text || "")}
-                  </h3>
-                </AnimatedWrapper>
+                <h3 key={index} id={id} className="display-type mb-3 mt-10 text-xl text-foreground">
+                  {renderFormattedText(block.text || "")}
+                </h3>
               );
             }
             return (
-              <AnimatedWrapper key={index} delay={delay}>
-                <h4 id={id} className="mb-2 mt-8 text-lg text-foreground scroll-mt-24">
-                  {renderFormattedText(block.text || "")}
-                </h4>
-              </AnimatedWrapper>
+              <h4 key={index} id={id} className="mb-2 mt-8 text-lg text-foreground">
+                {renderFormattedText(block.text || "")}
+              </h4>
             );
           }
 
           case "paragraph":
             return (
-              <AnimatedWrapper key={index} delay={delay}>
-                <p className="my-5 break-words whitespace-pre-wrap text-[1.03rem] leading-8 text-muted-foreground">
-                  {renderFormattedText(block.text || "")}
-                </p>
-              </AnimatedWrapper>
+              <p key={index} className="my-5 break-words whitespace-pre-wrap text-[1.03rem] leading-8 text-muted-foreground">
+                {renderFormattedText(block.text || "")}
+              </p>
             );
 
           case "code":
             return (
-              <AnimatedWrapper key={index} delay={delay}>
-                <CodeBlock code={block.code || ""} language={block.language} />
-              </AnimatedWrapper>
+              <CodeBlock key={index} code={block.code || ""} language={block.language} />
             );
 
           case "flag":
             return (
-              <AnimatedWrapper key={index} delay={delay} animation="scale">
-                <div className="group my-8 overflow-hidden rounded-sm border border-primary/20 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent p-5 transition-all duration-300 hover:border-primary/35">
-                  <div className="flex items-center gap-4">
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-sm bg-primary/15 transition-transform duration-300 group-hover:scale-110">
-                      <Flag className="h-6 w-6 text-primary" />
+              <div key={index} className="my-8 rounded-md border border-primary/25 bg-primary/5 p-5">
+                <div className="flex items-center gap-4">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-sm bg-primary/15">
+                    <Flag className="h-6 w-6 text-primary" />
+                  </div>
+                  <div>
+                    <div className="mb-1 text-base text-primary">
+                      Flag Captured
                     </div>
-                    <div>
-                      <div className="mb-1 text-base text-primary">
-                        Flag Captured
-                      </div>
-                      <code className="rounded bg-background/70 px-2 py-1 text-sm text-foreground">
-                        {block.text}
-                      </code>
-                    </div>
+                    <code className="rounded bg-background/70 px-2 py-1 text-sm text-foreground">
+                      {block.text}
+                    </code>
                   </div>
                 </div>
-              </AnimatedWrapper>
+              </div>
             );
 
           case "image": {
@@ -171,26 +154,52 @@ export function ContentRenderer({ content }: ContentRendererProps) {
             // Raw <img> tags don't get the basePath auto-prepended, so we add it
             // manually — but only when next.config actually sets one (production).
             const basePath = process.env.NODE_ENV === "development" ? "" : "/blog";
-            const finalSrc =
-              imgSrc.startsWith("/") && !imgSrc.startsWith("//") ? `${basePath}${imgSrc}` : imgSrc;
+            const withBase = (s: string) =>
+              s.startsWith("/") && !s.startsWith("//") ? `${basePath}${s}` : s;
+            const finalSrc = withBase(imgSrc);
 
-            return (
-              <AnimatedWrapper key={index} delay={delay} animation="scale">
-                <figure className="my-8">
-                  <div className="overflow-hidden rounded-sm border border-border transition-all duration-300 hover:border-primary/30">
-                    <img
-                      src={finalSrc}
-                      alt={block.alt || ""}
-                      className="w-full transition-transform duration-500 hover:scale-105"
-                    />
+            // Several images in one figure, laid out side by side.
+            if (block.images && block.images.length > 0) {
+              return (
+                <figure key={index} className="my-8">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {block.images.map((im, i) => (
+                      <div
+                        key={i}
+                        className="overflow-hidden rounded-md border border-border"
+                      >
+                        <ZoomableImage
+                          src={withBase(im.src)}
+                          alt={im.alt}
+                          className="w-full"
+                        />
+                      </div>
+                    ))}
                   </div>
-                  {block.alt && (
+                  {block.caption && (
                     <figcaption className="mt-3 text-center text-base text-muted-foreground">
-                      {block.alt}
+                      {block.caption}
                     </figcaption>
                   )}
                 </figure>
-              </AnimatedWrapper>
+              );
+            }
+
+            return (
+              <figure key={index} className="my-8">
+                <div className="overflow-hidden rounded-md border border-border">
+                  <ZoomableImage
+                    src={finalSrc}
+                    alt={block.alt}
+                    className="w-full"
+                  />
+                </div>
+                {block.alt && (
+                  <figcaption className="mt-3 text-center text-base text-muted-foreground">
+                    {block.alt}
+                  </figcaption>
+                )}
+              </figure>
             );
           }
 
@@ -222,51 +231,47 @@ export function ContentRenderer({ content }: ContentRendererProps) {
               },
             };
             const noteType = (block as ContentBlock & { noteType?: string }).noteType || "info";
-            const style = noteStyles[noteType];
+            const style = noteStyles[noteType] ?? noteStyles.info;
             const NoteIcon = style.icon;
 
             return (
-              <AnimatedWrapper key={index} delay={delay}>
-                <div className={`my-6 flex gap-4 rounded-sm border ${style.border} ${style.bg} p-4`}>
-                  <NoteIcon className={`h-5 w-5 shrink-0 ${style.iconColor}`} />
-                  <p className="text-sm leading-7 text-muted-foreground">
-                    {renderFormattedText(block.text || "")}
-                  </p>
-                </div>
-              </AnimatedWrapper>
+              <div key={index} className={`my-6 flex gap-4 rounded-sm border ${style.border} ${style.bg} p-4`}>
+                <NoteIcon className={`h-5 w-5 shrink-0 ${style.iconColor}`} />
+                <p className="text-sm leading-7 text-muted-foreground">
+                  {renderFormattedText(block.text || "")}
+                </p>
+              </div>
             );
           }
 
           case "diagram": {
             const diagramSteps = block.steps || [];
             return (
-              <AnimatedWrapper key={index} delay={delay}>
-                <div className="my-10 space-y-4">
-                  {diagramSteps.map((step, stepIdx) => (
-                    <div key={stepIdx} className="group flex gap-4">
-                      {/* Timeline column */}
-                      <div className="flex flex-col items-center shrink-0">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-primary bg-primary/10 text-primary text-xs font-bold font-mono transition-all duration-300 group-hover:bg-primary group-hover:text-primary-foreground group-hover:scale-110">
-                          {stepIdx + 1}
-                        </div>
-                        {stepIdx < diagramSteps.length - 1 && (
-                          <div className="mt-1 w-px flex-1 min-h-[2rem] bg-gradient-to-b from-primary/60 to-border/30" />
-                        )}
+              <div key={index} className="my-10 space-y-4">
+                {diagramSteps.map((step, stepIdx) => (
+                  <div key={stepIdx} className="group flex gap-4">
+                    {/* Timeline column */}
+                    <div className="flex flex-col items-center shrink-0">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-primary bg-primary/10 text-primary text-xs font-bold font-mono transition-all duration-300 group-hover:bg-primary group-hover:text-primary-foreground group-hover:scale-110">
+                        {stepIdx + 1}
                       </div>
-
-                      {/* Card */}
-                      <div className="glass-panel mb-4 flex-1 min-w-0 p-4 transition-all duration-300 hover:border-primary/40 hover:bg-card/30">
-                        <h4 className="font-semibold text-foreground text-sm sm:text-base mb-1 break-words">
-                          {step.title}
-                        </h4>
-                        <p className="text-sm leading-6 text-muted-foreground break-words">
-                          {step.description}
-                        </p>
-                      </div>
+                      {stepIdx < diagramSteps.length - 1 && (
+                        <div className="mt-1 w-px flex-1 min-h-[2rem] bg-gradient-to-b from-primary/60 to-border/30" />
+                      )}
                     </div>
-                  ))}
-                </div>
-              </AnimatedWrapper>
+
+                    {/* Card */}
+                    <div className="mb-4 min-w-0 flex-1 rounded-md border border-border bg-card p-4">
+                      <h4 className="font-semibold text-foreground text-sm sm:text-base mb-1 break-words">
+                        {step.title}
+                      </h4>
+                      <p className="text-sm leading-6 text-muted-foreground break-words">
+                        {step.description}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
             );
           }
 
