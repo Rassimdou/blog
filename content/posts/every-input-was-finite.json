@@ -1,0 +1,346 @@
+{
+  "id": "every-input-was-finite",
+  "title": "Every Input Was Finite",
+  "slug": "every-input-was-finite",
+  "category": "research",
+  "tags": [
+    "web",
+    "api",
+    "business-logic",
+    "ieee-754",
+    "bug-bounty"
+  ],
+  "difficulty": "Medium",
+  "date": "2026-12-02",
+  "platform": "Direct VDP",
+  "summary": "Two increments, both finite, both accepted with a 201. Their sum was +Inf, and a realtime platform's shared counter stored it. After that, the counter's JSON read path returned HTTP 500 and four read paths gave four different values for one counter. A Low-severity bug that comes down to one sentence: the server validated every number I sent and never validated the number it computed.",
+  "content": [
+    {
+      "type": "paragraph",
+      "text": "This is a write-up of a Low on a realtime messaging platform, which I'm not naming. Vendor, product and SDK names are changed throughout; the status codes, values and error strings are as recorded. The vendor scored it 3.1. It only touches one object, and the person triggering it already needs write access to that object."
+    },
+    {
+      "type": "paragraph",
+      "text": "I'm writing it up anyway because the whole bug fits in one sentence, and that sentence applies to a lot more than this one vendor:"
+    },
+    {
+      "type": "paragraph",
+      "text": "**The server checked every number I sent it. It never checked the number it computed.**"
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "The target"
+    },
+    {
+      "type": "paragraph",
+      "text": "The platform is realtime pub/sub. Clients attach to channels and messages get pushed to them. One feature adds shared state to a channel. There are two object types: a map (keys to values) and a counter (a number clients can increment and decrement). The platform keeps every attached client in sync. The counter docs use a vote tally as the running example."
+    },
+    {
+      "type": "paragraph",
+      "text": "You can also drive objects over plain REST, which is where I spent most of my time:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "POST /channels/<ch>/objects             create / apply ops\nGET  /channels/<ch>/objects/<objectId>  read one object"
+    },
+    {
+      "type": "paragraph",
+      "text": "One more detail matters for everything that follows. The SDK docs type a counter's value as a `Double`, so it's a 64-bit IEEE-754 float. That detail killed my first idea and handed me the second one."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "The first idea was wrong"
+    },
+    {
+      "type": "paragraph",
+      "text": "A numeric field gets the obvious treatment first: throw huge numbers at it. I incremented a fresh counter by `1e308`, then added `1000`. Both requests came back `201`, and the value didn't move."
+    },
+    {
+      "type": "paragraph",
+      "text": "That looked like a bug. A client adds 1000, gets a success response, and the counter quietly ignores it. If that counter is a quota or a stock level, every client after that point is being told something false."
+    },
+    {
+      "type": "paragraph",
+      "text": "Then I reread the docs. Doubles have 53 bits of precision. At `1e308`, the gap between two neighbouring representable values is enormously bigger than 1000, so the sum rounds straight back to where it started. You can find the exact edge: `1e15 + 1` was kept, `1e16 + 1` was not. That's 2^53, the point where a double can no longer count by ones."
+    },
+    {
+      "type": "paragraph",
+      "text": "So the platform wasn't losing my update. That's how doubles behave, and the vendor documents the type up front. I'd already had one report on this program closed as *working as intended*, and I wasn't going to send them a second one about floating-point rounding."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Read what the spec promises, then attack that"
+    },
+    {
+      "type": "paragraph",
+      "text": "When documentation kills a bug, arguing with it gets you nowhere. Read what it *does* promise and test that instead."
+    },
+    {
+      "type": "paragraph",
+      "text": "The vendor publishes its client library spec. For counters, the numeric rules all have the same shape:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "increment rule   amount not finite         -> reject (40003)\ncreate rule      initial count not finite  -> reject (40003)"
+    },
+    {
+      "type": "paragraph",
+      "text": "The server enforces the same idea. A properly encoded `Infinity` or `NaN` amount sent over MessagePack is refused:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "400  invalid object message: counterInc number must be finite"
+    },
+    {
+      "type": "paragraph",
+      "text": "All of these checks are about **inputs**: the amount you send and the value you start with. None of them covers the number the server produces when it adds those inputs together."
+    },
+    {
+      "type": "paragraph",
+      "text": "I went back through my own scripts at that point and found the hole in my own testing. Every overflow test I'd written did the same thing: one huge increment, then small ones. I had never sent two huge ones. I'd only ever tried `Infinity` and `NaN` as *inputs*, where they were correctly rejected."
+    },
+    {
+      "type": "paragraph",
+      "text": "The largest finite double is `1.7976931348623157e308`, which is `Number.MAX_VALUE` in JavaScript. It's finite. Add it to itself and the result isn't:"
+    },
+    {
+      "type": "code",
+      "language": "javascript",
+      "code": "Number.isFinite(Number.MAX_VALUE);                    // true\nNumber.isFinite(Number.MAX_VALUE + Number.MAX_VALUE); // false"
+    },
+    {
+      "type": "paragraph",
+      "text": "Each operand passes every check in the spec. The question was whether the sum would be stored."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Two finite increments"
+    },
+    {
+      "type": "paragraph",
+      "text": "Create a counter:"
+    },
+    {
+      "type": "code",
+      "language": "http",
+      "code": "POST /channels/<channel>/objects HTTP/1.1\nHost: <rest-host>\nAuthorization: Basic <base64(api-key)>\nContent-Type: application/json\n\n{\"counterCreate\":{\"nonce\":\"AAAAAAAAAAAAAAAA\"}}"
+    },
+    {
+      "type": "paragraph",
+      "text": "Increment it by the largest finite double:"
+    },
+    {
+      "type": "code",
+      "language": "http",
+      "code": "POST /channels/<channel>/objects HTTP/1.1\nHost: <rest-host>\nAuthorization: Basic <base64(api-key)>\nContent-Type: application/json\n\n{\"objectId\":\"<objectId>\",\"counterInc\":{\"number\":1.7976931348623157e308}}"
+    },
+    {
+      "type": "paragraph",
+      "text": "Read it back. It's still healthy:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "GET /channels/<channel>/objects/<objectId>   Accept: application/json\n\n200  {\"counter\":{\"data\":{\"number\":1.7976931348623157e+308}}}"
+    },
+    {
+      "type": "paragraph",
+      "text": "Send the **exact same** increment again. It also returns `201`. Then read it again:"
+    },
+    {
+      "type": "code",
+      "language": "json",
+      "code": "HTTP/2 500\nx-<vendor>-errorcode: 50000\n\n{\n  \"error\": {\n    \"message\": \"unable to encode the response as JSON; json: unsupported value: +Inf\",\n    \"code\": 50000,\n    \"statusCode\": 500\n  }\n}"
+    },
+    {
+      "type": "paragraph",
+      "text": "Both writes were accepted, and the read now fails. The requests were sequential, so there's no race involved."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Why JSON breaks and MessagePack doesn't"
+    },
+    {
+      "type": "paragraph",
+      "text": "JSON has no way to write infinity. The number grammar doesn't include it, so a strict encoder that's handed `+Inf` has nothing to emit and refuses. If you've written Go, you'll recognise `json: unsupported value: +Inf` as the error `encoding/json` returns. The server had stored a value its own JSON response path couldn't serialise."
+    },
+    {
+      "type": "paragraph",
+      "text": "MessagePack has no such limit. It carries raw IEEE-754 floats, so I read the same object with `Accept: application/msgpack`:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "200   counter.data.number = cb 7f f0 00 00 00 00 00 00\n                          ^^ float64 marker\n                             ^^^^^^^^^^^^^^^^^^^^^^^ IEEE-754 +Infinity"
+    },
+    {
+      "type": "paragraph",
+      "text": "That confirms the stored value really is `+Inf`. It isn't a rendering bug."
+    },
+    {
+      "type": "paragraph",
+      "text": "I wanted to rule out one node having a bad cache, so I checked which frontend served each response. Three different frontend instances served the sequence, and all three agreed, so the value was persisted."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Controls"
+    },
+    {
+      "type": "paragraph",
+      "text": "None of this counts until the boring cases behave. `MAX` is `1.7976931348623157e308`:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "fresh counter, +5    -> 200, reads back 5\nMAX, then +1e290     -> 200, still finite\nMAX, then +MAX       -> 500, +Inf\n-MAX, then -MAX      -> 500, -Inf  (msgpack fff0000000000000)"
+    },
+    {
+      "type": "paragraph",
+      "text": "The `1e290` row matters most. It's the line between the first idea and this one: a large increment that *doesn't* overflow rounds back to `MAX` and the object stays readable. Only crossing into non-finite breaks it. The negative direction lands on `-Inf` just as reliably."
+    },
+    {
+      "type": "paragraph",
+      "text": "I wrapped the whole thing in a standard-library Python script that creates its own throwaway channels. It ran **14/14 assertions** from a cold start, and I reproduced the core sequence by hand with curl as well."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Four answers for one counter"
+    },
+    {
+      "type": "paragraph",
+      "text": "REST can be dismissed as hand-built requests, so I reproduced it with nothing but documented SDK calls:"
+    },
+    {
+      "type": "code",
+      "language": "javascript",
+      "code": "// official JS SDK, client set to its JSON transport\nconst MAX = 1.7976931348623157e308;\n\nawait root.set('votes', Counter.create(0));\nawait root.get('votes').increment(MAX); // resolves: 1.797e+308\nawait root.get('votes').increment(MAX); // resolves: Infinity"
+    },
+    {
+      "type": "paragraph",
+      "text": "Neither call is rejected client-side, because each amount is finite and passes the spec's increment rule on its own."
+    },
+    {
+      "type": "paragraph",
+      "text": "Then I attached a **fresh subscriber** after both increments and asked it for the value. Here's every way I could read that one counter:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "REST, JSON                   HTTP 500\nREST, MessagePack            +Infinity\npublishing SDK client        Infinity\nfresh realtime subscriber    1.7976931348623157e+308   (finite)"
+    },
+    {
+      "type": "paragraph",
+      "text": "The control channel (two increments of `5`) gave `10` everywhere, including on a fresh subscriber."
+    },
+    {
+      "type": "paragraph",
+      "text": "I don't know why the subscriber gets a finite value back. I didn't find out, so I'm not going to guess in public. What I can say is that the counter docs describe it as synchronised across clients in realtime, and in this state it was giving four different answers."
+    },
+    {
+      "type": "note",
+      "noteType": "info",
+      "text": "One SDK gotcha: on the client's default binary transport, its encoder rejected an amount that large before it ever reached the wire, so I'd have concluded there was no bug. Switching the client to its JSON transport exercised the server-side path. REST was unaffected either way."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Trying to fix it"
+    },
+    {
+      "type": "paragraph",
+      "text": "The obvious repair is to subtract what you added:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "+Inf - MAX           -> 201, JSON read still 500\n+Inf + 42            -> 201, JSON read still 500\nre-create same id    -> 400 (id is derived from the create payload)"
+    },
+    {
+      "type": "paragraph",
+      "text": "Infinity minus anything finite is still infinity, so the first row was never going to work. There's no client-side delete either. The spec reserves `OBJECT_DELETE` for the platform itself and clients must never send it, so a `400` there is correct behaviour, not part of the bug."
+    },
+    {
+      "type": "paragraph",
+      "text": "None of the arithmetic I tried brought the value back."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "The claim I almost sent"
+    },
+    {
+      "type": "paragraph",
+      "text": "My first draft of the report said the counter's key in the map was dead from that point on, and that the application would need a code change to use it again."
+    },
+    {
+      "type": "paragraph",
+      "text": "That was wrong. The docs describe a removal path: `mapRemove` the key, create a fresh counter, and set it under the **same** key. I ran exactly that, and the new counter worked. After a `+3` increment it read back `3`, and the root map pointed at it."
+    },
+    {
+      "type": "paragraph",
+      "text": "The embarrassing part is that I had already run that test. My rebind script ended with this:"
+    },
+    {
+      "type": "code",
+      "language": "text",
+      "code": "VERDICT: application-level recovery is NOT possible"
+    },
+    {
+      "type": "paragraph",
+      "text": "The rows above it showed the opposite: `mapRemove` returned 201, the fresh counter returned 201, rebinding returned 201, and the new counter read back fine. The verdict line was computed from a reused variable. **Read the rows, not the verdict line.** Your own tooling's summary is a claim like any other."
+    },
+    {
+      "type": "paragraph",
+      "text": "So the honest impact is narrower. The application can carry on. What's actually lost is the counter's **accumulated value** and the object itself. The old object stays in the channel's object list and keeps returning 500 when read directly."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Why it's a Low"
+    },
+    {
+      "type": "paragraph",
+      "text": "Here's what bounds it, all from my own test runs:"
+    },
+    {
+      "type": "paragraph",
+      "text": "- the mutation needs object-write permission on that channel, so the attacker is someone you already let write to the counter\n- the damage stays inside one object: the root map, the object list and channel attach all stayed healthy\n- the key can be rebound to a fresh counter"
+    },
+    {
+      "type": "paragraph",
+      "text": "I submitted it higher than they scored it. The vendor scored it `AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:N/A:L`, which is 3.1 Low, and I took the score. Your severity is a proposal. The vendor scores it."
+    },
+    {
+      "type": "paragraph",
+      "text": "The fix I suggested is one line of thinking. The finiteness check already exists for operands on both encodings, so apply it to the **result** of the addition too, and reject any `COUNTER_INC` that would make the stored value non-finite."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "What I'm keeping from this one"
+    },
+    {
+      "type": "paragraph",
+      "text": "- **Validating inputs doesn't validate state.** Anywhere a server combines values it accepted one at a time (sums, merges, concatenations, multipliers, balances), check what the combination can become. Every operand can be valid while the result isn't.\n- **When the docs kill your bug, attack what they promise.** Rounding was documented. Finiteness was the one numeric guarantee, so that's what I went after.\n- **Look for the test your scripts never ran.** Mine all did one huge increment followed by small ones. The bug was in the case I hadn't written.\n- **Different read paths use different serialisers.** JSON, MessagePack and the realtime sync path disagreed about one stored value. Make them disagree on purpose.\n- **Read the rows, not the verdict.** That reused variable nearly put a false impact claim in front of the vendor."
+    },
+    {
+      "type": "heading",
+      "level": 2,
+      "text": "Timeline"
+    },
+    {
+      "type": "paragraph",
+      "text": "- **2026-08-26**: rounding behaviour ruled out as documented, overflow to `+Inf` found\n- **2026-08-27**: reported to the vendor\n- **2026-10-09**: accepted, scored Low (3.1), bounty awarded\n- **after that**: fixed, and I'm listed on their hall of fame"
+    }
+  ]
+}

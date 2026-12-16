@@ -1,19 +1,15 @@
-import React from "react"
 import type { Metadata } from "next";
-import { Sniglet } from "next/font/google";
-import { Analytics } from "@vercel/analytics/next";
+import { Footer } from "@/components/footer";
+import { Header } from "@/components/header";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
-const sniglet = Sniglet({
-  weight: ["400", "800"],
-  subsets: ["latin"],
-  variable: "--font-sniglet",
-});
-
 export const metadata: Metadata = {
-  title: "rzyux ",
-  description: "Security Research and Writeups.",
+  title: {
+    default: "rzyux · Security research and CTF writeups",
+    template: "%s | rzyux",
+  },
+  description: "Security research and CTF writeups by Rassim Douaouria.",
 };
 
 export default function RootLayout({
@@ -23,13 +19,14 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${sniglet.className} ${sniglet.variable} font-sans antialiased`}>
+      <body>
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false}>
-          <div className="flex min-h-screen flex-col items-center">
+          <Header />
+          <main id="main-content" className="site-width site-main" tabIndex={-1}>
             {children}
-          </div>
+          </main>
+          <Footer />
         </ThemeProvider>
-        <Analytics />
       </body>
     </html>
   );

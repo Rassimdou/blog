@@ -1,11 +1,9 @@
-import { getPostsByCategory } from "@/lib/content";
-import { WriteupsPageClient } from "@/components/writeups-page-client";
+import type { Metadata } from "next";
+import { CategoryArchive } from "@/components/category-archive";
+import { postCategories } from "@/lib/paths";
 
-export default async function WriteupsPage() {
-  const allPosts = getPostsByCategory("ctf").sort(
-    (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-  );
+export const metadata: Metadata = { title: postCategories.ctf.label };
 
-  return <WriteupsPageClient initialPosts={allPosts} />;
+export default function WriteupsPage() {
+  return <CategoryArchive category="ctf" description="Walkthroughs and takeaways from capture-the-flag challenges." />;
 }
-
