@@ -95,33 +95,6 @@
     },
     {
       "type": "heading",
-      "level": 3,
-      "text": "Why the first instinct was right"
-    },
-    {
-      "type": "paragraph",
-      "text": "The tell is in the response, not the request. The app echoes the id back **verbatim** into the page title and the `ID:` field. A real lookup key (a UUID in a dict, a row id in SQLite) gets validated, or at minimum fails closed on a value shaped like `../../../etc/passwd`. A value that survives untouched into the output is usually a value that was never parsed — it was concatenated onto something."
-    },
-    {
-      "type": "paragraph",
-      "text": "No source was given here, so the exact sink stays unconfirmed, but the behaviour matches the classic shape:"
-    },
-    {
-      "type": "code",
-      "language": "python",
-      "code": "# the vulnerable pattern (inferred, not recovered from source)\npath = os.path.join(NOTES_DIR, request.args[\"note_id\"])\nreturn render_template(\"note.html\", body=open(path).read())"
-    },
-    {
-      "type": "paragraph",
-      "text": "`os.path.join` is the trap people miss: it does **not** sanitise. Worse, if the attacker value starts with `/`, join *discards the prefix entirely* — `os.path.join(\"/app/notes\", \"/etc/passwd\")` returns `/etc/passwd`. So both `../../../etc/passwd` and a bare absolute path tend to work on the same sink. Remember that, it comes back in part 5."
-    },
-    {
-      "type": "note",
-      "noteType": "info",
-      "text": "Three `../` was enough, which puts the notes directory about two levels under `/`. Extra `../` beyond root is harmless (`/..` is `/`), so when you don't know the depth, **over-shoot**: `../../../../../../etc/passwd` works from anywhere and costs nothing."
-    },
-    {
-      "type": "heading",
       "level": 2,
       "text": "Where is my beloved flag?"
     },
